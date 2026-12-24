@@ -1,0 +1,72 @@
+name: Build Trio for iOS Simulator (x86_64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Check out Trio
+        uses: actions/checkout@v4
+        with:
+          repository: nightscout/Trio
+          ref: 3491b2b12894cabc5701f9b036be00e25c685485
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Configure
+        run: echo 'DEVELOPER_TEAM = SIMULATOR1' > ConfigOverride.xcconfig
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace Trio.xcworkspace \
+            -scheme Trio \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            ARCHS=x86_64 \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=17.2 \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: unable|BUILD |^\*\*|Compiling|Linking|note: " | grep -v "^Compiling" | tail -n 400
+
+      - name: Error summary
+        if: failure()
+        run: |
+          grep -n -E "error:|fatal error|BUILD FAILED|The following build commands failed" -A3 "$RUNNER_TEMP/build.log" | head -n 300 || true
+          tail -n 60 "$RUNNER_TEMP/build.log"
+
+      - name: Package app
+        run: |
+          cd "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator"
+          ls -la
+          lipo -info Trio.app/Trio
+          tar -czf "$RUNNER_TEMP/Trio-simulator.tar.gz" Trio.app
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trio-simulator
+          path: ${{ runner.temp }}/Trio-simulator.tar.gz
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
